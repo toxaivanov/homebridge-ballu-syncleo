@@ -1,4 +1,4 @@
-import { Bonjour } from 'bonjour-service';
+import { Bonjour, type Service } from 'bonjour-service';
 import { createCipheriv, createDecipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { isIPv4 } from 'node:net';
@@ -35,6 +35,7 @@ export class Syncleo extends EventEmitter {
   private browser?: ReturnType<Bonjour['find']>;
   private endpoint?: { address: string; port: number; key: string };
   private stopped = false;
+  private lastRecovery = -Infinity;
   private tail: Promise<unknown> = Promise.resolve();
   private readonly credentials;
 
@@ -44,27 +45,66 @@ export class Syncleo extends EventEmitter {
   }
 
   start() {
-    this.bonjour = new Bonjour({}, () => this.emit('networkError'));
-    this.browser = this.bonjour.find({ type: 'syncleo', protocol: 'udp' }, device => {
+    if (this.stopped || this.browser) return;
+    this.discover();
+  }
+
+  private discover() {
+    this.closeDiscovery();
+    const bonjour = new Bonjour({}, () => {
+      if (this.bonjour === bonjour) this.emit('networkError');
+    });
+    this.bonjour = bonjour;
+    const browser = bonjour.find({ type: 'syncleo', protocol: 'udp' });
+    this.browser = browser;
+    const found = (device: Service) => {
+      if (this.browser !== browser) return;
       const txt = device.txt ?? {};
       const address = device.addresses?.find(isIPv4) ?? device.referer?.address;
       if (String(txt.macaddr).replace(/:/g, '').toLowerCase() !== this.credentials.mac ||
           String(txt.devtype) !== '69' || String(txt.protocol) !== '2' ||
           String(txt.curve) !== '29' || !/^[0-9a-f]{64}$/i.test(String(txt.public)) ||
           !address || !isIPv4(address)) return;
-      this.endpoint = { address, port: device.port, key: String(txt.public) };
+      const key = String(txt.public).toLowerCase();
+      const { port } = device;
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return;
+      if (this.endpoint?.address === address && this.endpoint.port === port && this.endpoint.key === key) return;
+      this.endpoint = { address, port, key };
       this.emit('discovered');
-    });
+    };
+    browser.on('up', found);
+    browser.on('srv-update', found);
+    browser.on('txt-update', found);
+  }
+
+  private closeDiscovery() {
+    this.browser?.stop();
+    this.browser = undefined;
+    this.bonjour?.destroy();
+    this.bonjour = undefined;
   }
 
   stop() {
     this.stopped = true;
-    this.browser?.stop();
-    this.bonjour?.destroy();
+    this.closeDiscovery();
   }
 
   exchange(commands: ReadonlyArray<readonly [number, number]> = []) {
-    const operation = this.tail.then(() => this.session(commands));
+    const operation = this.tail.then(async () => {
+      const endpoint = this.endpoint;
+      try {
+        return await this.session(commands);
+      } catch (error) {
+        // A new browser also clears Bonjour's cache for IP-only changes.
+        // Keep the last endpoint usable if the multicast response is lost.
+        const now = performance.now();
+        if (!this.stopped && endpoint === this.endpoint && now - this.lastRecovery >= 10_000) {
+          this.lastRecovery = now;
+          this.discover();
+        }
+        throw error;
+      }
+    });
     this.tail = operation.catch(() => undefined);
     return operation;
   }
@@ -145,13 +185,12 @@ export class Syncleo extends EventEmitter {
     });
 
     try {
-      await new Promise<void>((resolve, reject) => {
-        socket.once('error', reject);
-        socket.connect(endpoint.port, endpoint.address, () => {
-          socket.removeListener('error', reject);
-          resolve();
-        });
+      let connected = false;
+      socket.connect(endpoint.port, endpoint.address, () => {
+        connected = true;
+        onUpdate?.();
       });
+      await waitFor(() => connected, 3000);
       send(handshake);
       await waitFor(() => authenticated && fields.has(1) && fields.has(15), 3000);
       if (!commands.length && !fields.has(0x16)) {
@@ -169,9 +208,6 @@ export class Syncleo extends EventEmitter {
         mode: fields.get(1)![0], speed: fields.get(15)![0], firmware,
         co2: co2 && co2 < 0xffff ? co2 : undefined,
       };
-    } catch (error) {
-      this.browser?.update();
-      throw error;
     } finally {
       try { socket.close(); } catch { /* Socket did not bind. */ }
     }

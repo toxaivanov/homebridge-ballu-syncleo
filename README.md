@@ -9,6 +9,8 @@ A community Homebridge plugin for local control of the Ballu ONEAIR ASP-100. It 
 - View Wi-Fi firmware and the module MAC address in accessory information. The MAC fills HomeKit’s serial-number field.
 - Manage multiple breezers in the English or Russian settings UI.
 
+If the connection drops, the plugin restarts mDNS discovery and keeps polling every 15 seconds. Once the breezer responds, HomeKit receives fresh readings on the same accessory. The plugin does not replay unconfirmed commands.
+
 ## Install from source
 
 Use Node.js 22.12+ or 24.x for development. Run the following in a clone of this repository.
@@ -18,7 +20,7 @@ npm ci
 npm pack
 ```
 
-Install the resulting archive into the npm location used by your Homebridge instance. For a global Homebridge installation, run `npm install -g ./homebridge-ballu-syncleo-0.1.4.tgz`. For the official Docker image, copy the archive into the mounted Homebridge storage and install it with `npm install ./homebridge-ballu-syncleo-0.1.4.tgz` from that directory inside the container.
+Install the resulting archive into the npm location used by your Homebridge instance. For a global Homebridge installation, run `npm install -g ./homebridge-ballu-syncleo-0.1.5.tgz`. For the official Docker image, copy the archive into the mounted Homebridge storage and install it with `npm install ./homebridge-ballu-syncleo-0.1.5.tgz` from that directory inside the container.
 
 ## Configure
 
@@ -30,6 +32,6 @@ Homebridge and the breezer need local UDP connectivity and mDNS discovery. For D
 
 ## Development
 
-Run `npm ci` and `npm run build`. `npm pack --dry-run` lists the files included in the installable archive.
+Run `npm ci` and `npm test` to build and test the plugin. `npm pack --dry-run` lists the files included in the installable archive.
 
 The Syncleo implementation uses the published [ASP-100 protocol notes](https://github.com/opensolutionshobby/asp-100-home-assistant/blob/main/PROTOCOL.md). This plugin is independently maintained. See [LICENSE](LICENSE).

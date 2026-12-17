@@ -174,13 +174,15 @@ class BalluDevice {
         if (this.client !== client) return;
         this.state = state;
         if (!this.pendingWrites && !this.speedTimer) this.update(state, accessory, name);
-        if (this.offline) this.log.info('ASP-100 online / Бризер на связи');
+        if (this.offline) this.log.info('%s online / Бризер на связи', name);
         this.offline = false;
-      }).catch(() => {
+      }).catch((error: unknown) => {
         if (this.client !== client) return;
         accessory.getService(Service.CarbonDioxideSensor)
           ?.updateCharacteristic(Characteristic.StatusActive, false);
-        if (!this.offline) this.log.warn('ASP-100 unavailable / Бризер недоступен');
+        if (!this.offline) {
+          this.log.warn('%s unavailable / Бризер недоступен: %s', name, error instanceof Error ? error.message : 'unknown error');
+        }
         this.offline = true;
       }).finally(() => {
         if (this.client === client) this.refresh = undefined;

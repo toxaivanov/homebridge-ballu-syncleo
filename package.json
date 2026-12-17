@@ -1,10 +1,11 @@
 {
   "name": "homebridge-ballu-syncleo",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Local Homebridge plugin for the Ballu ASP-100 via Syncleo",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
+    "test": "npm run build && node --test",
     "prepack": "npm run build"
   },
   "keywords": [
